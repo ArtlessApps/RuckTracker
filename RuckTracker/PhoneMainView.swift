@@ -13,6 +13,7 @@ struct ImprovedPhoneMainView: View {
     @ObservedObject private var programService = LocalProgramService.shared
     @StateObject private var communityService = CommunityService.shared
     @ObservedObject private var reviewManager = ReviewManager.shared
+    @ObservedObject private var activation = ActivationCoordinator.shared
     
     // MARK: - State
     @State private var upcomingWorkouts: [ScheduledWorkout] = []
@@ -98,9 +99,15 @@ struct ImprovedPhoneMainView: View {
             SubscriptionPaywallView(context: premiumManager.paywallContext)
         }
         .sheet(isPresented: $workoutManager.showingPostWorkoutSummary, onDismiss: {
-            ReviewManager.shared.considerRequestingReview(
-                totalWorkouts: workoutDataManager.totalWorkouts
-            )
+            if activation.offerProAfterSummary {
+                // Free first ruck just finished: offer Pro instead of a review prompt
+                activation.offerProAfterSummary = false
+                premiumManager.showPaywall(context: .firstRuckComplete)
+            } else {
+                ReviewManager.shared.considerRequestingReview(
+                    totalWorkouts: workoutDataManager.totalWorkouts
+                )
+            }
         }) {
             PhonePostWorkoutSummaryView(
                 finalElapsedTime: workoutManager.finalElapsedTime,
@@ -170,6 +177,7 @@ struct ImprovedPhoneMainView: View {
             refreshCoachPlan()
             programService.loadEnrollmentStatus()
             loadTileData()
+            startPendingFirstRuckIfNeeded()
         }
         .onChange(of: userSettings.activeProgramID) { _, _ in
             refreshCoachPlan()
@@ -624,6 +632,17 @@ extension ImprovedPhoneMainView {
         case "vertical grind ruck": return "Medium"
         case "standard test ruck": return "High"
         default: return "Medium"
+        }
+    }
+    
+    /// Onboarding ends with "Start my ruck": start it as soon as the Ruck tab is on screen.
+    /// The isActive observer above presents the active workout screen.
+    private func startPendingFirstRuckIfNeeded() {
+        guard let weightLbs = activation.pendingFirstRuckWeightLbs else { return }
+        activation.pendingFirstRuckWeightLbs = nil
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
+            workoutManager.setProgramContext(programId: nil, day: nil)
+            workoutManager.startWorkout(weight: weightLbs)
         }
     }
     

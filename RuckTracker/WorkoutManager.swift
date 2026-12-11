@@ -214,20 +214,29 @@ class WorkoutManager: NSObject, ObservableObject {
         // Start timer immediately for instant UI feedback
         startTimer()
         
-        // Request location permission if needed
-        requestLocationPermissionIfNeeded()
-        
-        // Start backup GPS tracking
-        let trackMsg = "📍 Starting backup GPS tracking..."
-        print(trackMsg)
-        DebugLogger.shared.log(trackMsg)
-        startLocationTracking()
-        
         // Start barometric altimeter for elevation (GPS altitude used if unavailable)
         startAltimeterTracking()
         
-        // 2. Start HKWorkoutSession (may take 1-2 seconds to initialize)
-        startWorkoutSession()
+        // First ruck: ask for Health first, then location, so the two prompts come one
+        // after the other instead of stacking. Later rucks skip straight through.
+        HealthManager.shared.requestAuthorizationIfNeeded { [weak self] in
+            Task { @MainActor [weak self] in
+                guard let self, self.isActive else { return }
+            
+                // Request location permission if needed (GPS starts from the
+                // authorization callback once granted)
+                self.requestLocationPermissionIfNeeded()
+            
+                // Start backup GPS tracking
+                let trackMsg = "📍 Starting backup GPS tracking..."
+                print(trackMsg)
+                DebugLogger.shared.log(trackMsg)
+                self.startLocationTracking()
+            
+                // 2. Start HKWorkoutSession (may take 1-2 seconds to initialize)
+                self.startWorkoutSession()
+            }
+        }
         
         let completeMsg = "🏋️‍♀️ ===== WORKOUT START COMPLETE =====\n"
         print(completeMsg)
@@ -296,6 +305,12 @@ class WorkoutManager: NSObject, ObservableObject {
         finalElevationGain = elevationGain
         flushHeartRateZoneTime()
         finalTimeInZones = timeInZones
+        
+        // Use up the free first ruck (non-subscribers); the Ruck tab then offers Pro after the summary
+        ActivationCoordinator.shared.recordRuckEnded(
+            duration: finalElapsedTime,
+            isPremium: PremiumManager.shared.isPremiumUser
+        )
         
         let statsMsg = "📊 Final stats: \(String(format: "%.2f", distance)) mi, \(Int(calories)) cal, \(Int(elevationGain)) ft elev"
         print(statsMsg)

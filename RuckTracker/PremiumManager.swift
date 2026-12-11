@@ -370,6 +370,8 @@ class PremiumManager: ObservableObject {
     // MARK: - Feature Gating
     
     func requiresPremium(for feature: PremiumFeature) -> Bool {
+        // The first ruck on a device is free, so new users can try tracking before the paywall.
+        if feature == .basicTracking { return !canStartWorkout }
         return !isPremiumUser && feature.requiresPremium
     }
     
@@ -410,9 +412,10 @@ class PremiumManager: ObservableObject {
     
     // MARK: - Workout Access (v3.0 revenue model)
     
-    /// GPS tracking requires Pro or an active subscription (including introductory free trial).
+    /// GPS tracking requires Pro or an active subscription (including introductory free trial),
+    /// except for the device's free first ruck.
     var canStartWorkout: Bool {
-        isPremiumUser
+        isPremiumUser || !ActivationCoordinator.shared.hasUsedFreeRuck
     }
     
     // MARK: - Free Trial Logic

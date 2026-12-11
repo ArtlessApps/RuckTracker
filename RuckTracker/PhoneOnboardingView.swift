@@ -1,138 +1,51 @@
 import SwiftUI
-import CoreLocation
-import StoreKit
 
+/// New-user activation: pick a goal, set pack weight, start the first (free) ruck.
+/// Plan-building questions live in `PlanBuilderView` (Plan tab). The Pro offer
+/// comes after the first ruck (see `ActivationCoordinator`).
 struct PhoneOnboardingView: View {
-    @EnvironmentObject var healthManager: HealthManager
-    @EnvironmentObject var workoutManager: WorkoutManager
-    @ObservedObject private var programService = LocalProgramService.shared
     @ObservedObject var userSettings = UserSettings.shared
     @Binding var hasCompletedOnboarding: Bool
     
     @State private var currentStep = 0
-    @State private var recommendedProgramID: String = ""
-    @State private var recommendedProgramTitle: String = ""
-    @State private var baselinePaceInput: String = "16"
-    @State private var baselineDistanceInput: String = "4"
-    @State private var eventDate: Date = Date().addingTimeInterval(60 * 60 * 24 * 30)
-    @State private var hillAccess: Bool = true
-    @State private var stairsAccess: Bool = false
+    @State private var selectedGoal: ActivationGoal?
     @State private var showingAuth = false
+    
+    private let stepCount = 2
     
     var body: some View {
         ZStack {
             AppColors.backgroundGradient.ignoresSafeArea()
             
-            VStack {
-                // Progress Bar
-                HStack(spacing: 4) {
-                    ForEach(0..<12) { index in
-                        Capsule()
-                            .fill(index <= currentStep ? AppColors.primary : AppColors.accentWarm.opacity(0.3))
-                            .frame(height: 4)
+            VStack(spacing: 0) {
+                header
+                
+                Group {
+                    if currentStep == 0 {
+                        ActivationGoalStep(
+                            selectedGoal: $selectedGoal,
+                            isAuthenticated: CommunityService.shared.isAuthenticated,
+                            onContinue: {
+                                ActivationCoordinator.shared.goal = selectedGoal
+                                currentStep = 1
+                            },
+                            onLogin: { showingAuth = true },
+                            onSkip: { hasCompletedOnboarding = true }
+                        )
+                        .transition(.asymmetric(insertion: .move(edge: .leading), removal: .move(edge: .leading)))
+                    } else {
+                        FirstRuckStep(
+                            userSettings: userSettings,
+                            onStart: startFirstRuck,
+                            onNotNow: { hasCompletedOnboarding = true }
+                        )
+                        .transition(.asymmetric(insertion: .move(edge: .trailing), removal: .move(edge: .trailing)))
                     }
                 }
-                .padding(.top, 20)
-                .padding(.horizontal)
-                
-                TabView(selection: $currentStep) {
-                    // Step 0: The Welcome (Identity)
-                    WelcomeCoachStep(
-                        nextAction: { nextStep() },
-                        onLogin: { showingAuth = true },
-                        onSkip: { hasCompletedOnboarding = true },
-                        isAuthenticated: CommunityService.shared.isAuthenticated
-                    )
-                    .tag(0)
-                    
-                    // Step 1: Profile Setup (Weight & Units)
-                    ProfileSetupStep(
-                        userSettings: userSettings,
-                        nextAction: { nextStepWithFeedback() }
-                    )
-                    .tag(1)
-                    
-                    // Step 2: The Goal (Psychology)
-                    GoalSelectionStep(selectedGoal: $userSettings.ruckingGoal, nextAction: { nextStepWithFeedback() })
-                        .tag(2)
-                    
-                    // Step 3: Experience (Calibration)
-                    ExperienceSelectionStep(selectedExperience: $userSettings.experienceLevel, nextAction: { 
-                        calculateRecommendation()
-                        nextStepWithFeedback() 
-                    })
-                    .tag(3)
-                    
-                    // Step 4: Baseline Metrics
-                    BaselineMetricsStep(
-                        baselinePace: $baselinePaceInput,
-                        baselineDistance: $baselineDistanceInput,
-                        nextAction: { applyBaselines(); nextStepWithFeedback() }
-                    )
-                    .tag(4)
-                    
-                    // Step 5: Terrain (Context)
-                    TerrainStep(
-                        hasHills: $hillAccess,
-                        hasStairs: $stairsAccess,
-                        nextAction: { applyTerrain(); nextStepWithFeedback() }
-                    )
-                    .tag(5)
-                    
-                    // Step 6: Event (Timeline)
-                    EventStep(
-                        eventDate: $eventDate,
-                        nextAction: { applyEventDate(); nextStepWithFeedback() }
-                    )
-                    .tag(6)
-                    
-                    // Step 7: Preferred Training Days (Schedule)
-                    TrainingDaysSelectionStep(selectedDays: $userSettings.preferredTrainingDays, nextAction: { nextStepWithFeedback() })
-                        .tag(7)
-                    
-                    // Step 8: The Reveal (The Product)
-                    ProgramRecommendationStep(
-                        goal: userSettings.ruckingGoal,
-                        programTitle: recommendedProgramTitle,
-                        nextAction: { nextStepWithFeedback() }
-                    )
-                    .tag(8)
-                    
-                    // Step 9: Pro Upsell (The Gate)
-                    ProUpsellStep(
-                        programTitle: recommendedProgramTitle,
-                        onSubscribe: { nextStepWithFeedback() },
-                        onMaybeLater: { nextStepWithFeedback() }
-                    )
-                    .tag(9)
-
-                    // Step 10: Profile Creation (post-payment signup)
-                    // User just paid, so they are motivated to finish this.
-                    // Email confirmation is disabled in Supabase, so it's instant.
-                    ProfileCreationStep(
-                        nextAction: { nextStepWithFeedback() }
-                    )
-                    .tag(10)
-
-                    // Step 11: The Buy-in (Permissions)
-                    PermissionsStep(
-                        healthManager: healthManager, 
-                        workoutManager: workoutManager, 
-                        onComplete: { hasCompletedOnboarding = true }
-                    )
-                    .tag(11)
-                }
-                .tabViewStyle(.page(indexDisplayMode: .never))
                 .animation(.easeInOut, value: currentStep)
             }
         }
-        .onAppear {
-            baselinePaceInput = String(format: "%.0f", userSettings.baselinePaceMinutesPerMile)
-            baselineDistanceInput = String(format: "%.0f", userSettings.baselineLongestDistanceMiles)
-            eventDate = userSettings.targetEventDate ?? eventDate
-            hillAccess = userSettings.hasHillAccess
-            stairsAccess = userSettings.hasStairsAccess
-        }
+        .preferredColorScheme(.dark)
         .sheet(isPresented: $showingAuth) {
             AuthenticationView(onLoginSuccess: {
                 // When user successfully logs in, skip onboarding and go to main app
@@ -141,110 +54,328 @@ struct PhoneOnboardingView: View {
         }
     }
     
-    private func nextStep() {
-        currentStep += 1
-    }
-    
-    private func previousStep() {
-        currentStep = max(0, currentStep - 1)
-    }
-    
-    private func nextStepWithFeedback() {
-        currentStep += 1
-    }
-    
-    private func calculateRecommendation() {
-        let generated = MarchPlanGenerator.generatePlan(for: userSettings)
-        programService.upsertMarchProgram(generated)
-        
-        recommendedProgramID = generated.program.id.uuidString
-        recommendedProgramTitle = generated.program.title
-        userSettings.activeProgramID = recommendedProgramID
-    }
-    
-    private func applyBaselines() {
-        if let pace = Double(baselinePaceInput) {
-            userSettings.baselinePaceMinutesPerMile = pace
+    private var header: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            HStack {
+                if currentStep > 0 {
+                    Button {
+                        currentStep -= 1
+                    } label: {
+                        Image(systemName: "chevron.left")
+                            .font(.headline)
+                            .foregroundColor(AppColors.textSecondary)
+                    }
+                    .accessibilityLabel("Back")
+                }
+                MARCHLogo(size: .small)
+                Spacer()
+            }
+            
+            HStack(spacing: 6) {
+                ForEach(0..<stepCount, id: \.self) { index in
+                    Capsule()
+                        .fill(index <= currentStep ? AppColors.primary : AppColors.overlayWhiteMedium)
+                        .frame(height: 4)
+                }
+            }
         }
-        if let distance = Double(baselineDistanceInput) {
-            userSettings.baselineLongestDistanceMiles = distance
-        }
+        .padding(.horizontal)
+        .padding(.top, 12)
     }
     
-    private func applyTerrain() {
-        userSettings.hasHillAccess = hillAccess
-        userSettings.hasStairsAccess = stairsAccess
-    }
-    
-    private func applyEventDate() {
-        userSettings.targetEventDate = eventDate
+    /// Hand the ruck to the Ruck tab, which starts it as soon as it appears.
+    private func startFirstRuck() {
+        ActivationCoordinator.shared.pendingFirstRuckWeightLbs = userSettings.defaultRuckWeightInPounds()
+        hasCompletedOnboarding = true
     }
 }
 
-// MARK: - Subviews
+// MARK: - Step 1: Goal
 
-struct WelcomeCoachStep: View {
-    var nextAction: () -> Void
+struct ActivationGoalStep: View {
+    @Binding var selectedGoal: ActivationGoal?
+    let isAuthenticated: Bool
+    var onContinue: () -> Void
     var onLogin: () -> Void
     var onSkip: () -> Void
-    var isAuthenticated: Bool
     
     var body: some View {
-        VStack(spacing: 20) {
-            Spacer()
-            
-            // App branding
-            Text("MARCH")
-                .font(.system(size: 60, weight: .black))
-                .foregroundColor(AppColors.primary)
-            
-            // Main value prop
-            Text("Looking for a Ruck Club?\n\nTraining for longevity or a GORUCK event?\n\nWe build the plan. You do the work.")
-                .multilineTextAlignment(.center)
-                .foregroundColor(AppColors.textSecondary)
-                .padding(.horizontal, 30)
-                .padding(.top, 10)
-            
-            Spacer()
-            
-            // CTA button
-            Button(action: nextAction) {
-                Text("Get Started")
-                    .bold()
-                    .frame(maxWidth: .infinity)
-                    .padding()
-                    .background(AppColors.primaryGradient)
+        VStack(alignment: .leading, spacing: 24) {
+            VStack(alignment: .leading, spacing: 8) {
+                Text("What brings you to MARCH?")
+                    .font(.largeTitle).bold()
                     .foregroundColor(AppColors.textPrimary)
-                    .cornerRadius(12)
+                Text("We'll help you get started.")
+                    .font(.subheadline)
+                    .foregroundColor(AppColors.textSecondary)
             }
-            .padding(.horizontal, 30)
+            .padding(.top, 24)
             
-            // Show Login or Skip depending on auth state
-            if isAuthenticated {
-                Button(action: onSkip) {
-                    Text("Skip")
-                        .foregroundColor(AppColors.textSecondary)
-                        .fontWeight(.semibold)
+            VStack(spacing: 12) {
+                ForEach(ActivationGoal.allCases, id: \.self) { goal in
+                    let selected = selectedGoal == goal
+                    Button {
+                        selectedGoal = goal
+                    } label: {
+                        HStack(spacing: 16) {
+                            Image(systemName: goal.icon)
+                                .font(.title3)
+                                .frame(width: 28)
+                            Text(goal.rawValue)
+                                .font(.headline)
+                                .multilineTextAlignment(.leading)
+                            Spacer()
+                            Image(systemName: selected ? "checkmark.circle.fill" : "circle")
+                                .font(.title3)
+                        }
+                        .foregroundColor(selected ? AppColors.primary : AppColors.textPrimary)
+                        .padding()
+                        .frame(maxWidth: .infinity)
+                        .background(AppColors.overlayWhite)
+                        .cornerRadius(14)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 14)
+                                .stroke(selected ? AppColors.primary : Color.clear, lineWidth: 2)
+                        )
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(selected ? .isSelected : [])
                 }
-                .font(.subheadline)
-                .padding(.bottom, 20)
-            } else {
-                Button(action: onLogin) {
-                    Text("Already have an account? ")
-                        .foregroundColor(AppColors.textSecondary)
-                    +
-                    Text("Sign in")
-                        .foregroundColor(AppColors.primary)
-                        .fontWeight(.semibold)
-                }
-                .font(.subheadline)
-                .padding(.bottom, 20)
             }
+            
+            Spacer()
+            
+            OnboardingPrimaryButton(title: "Continue", isEnabled: selectedGoal != nil, action: onContinue)
+            
+            // Returning users: sign in (or skip if a session was restored)
+            Group {
+                if isAuthenticated {
+                    Button(action: onSkip) {
+                        Text("Skip")
+                            .foregroundColor(AppColors.textSecondary)
+                            .fontWeight(.semibold)
+                    }
+                } else {
+                    Button(action: onLogin) {
+                        Text("Already have an account? \(Text("Sign in").foregroundStyle(AppColors.primary).fontWeight(.semibold))")
+                            .foregroundStyle(AppColors.textSecondary)
+                    }
+                }
+            }
+            .font(.subheadline)
+            .frame(maxWidth: .infinity)
+            .padding(.bottom, 12)
+        }
+        .padding()
+    }
+}
+
+// MARK: - Step 2: First Ruck
+
+struct FirstRuckStep: View {
+    @ObservedObject var userSettings: UserSettings
+    var onStart: () -> Void
+    var onNotNow: () -> Void
+    
+    @State private var packWeightInput = ""
+    @State private var bodyWeightInput = ""
+    // Unrounded values, so switching lb ↔ kg and back doesn't drift (180 → 82 → 181)
+    @State private var packWeightExact: Double?
+    @State private var bodyWeightExact: Double?
+    @FocusState private var focusedField: Field?
+    
+    private enum Field { case pack, body }
+    
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 20) {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Ready for your first ruck?")
+                        .font(.largeTitle).bold()
+                        .foregroundColor(AppColors.textPrimary)
+                    Text("Set your pack weight and step off. Your first ruck is free.")
+                        .font(.subheadline)
+                        .foregroundColor(AppColors.textSecondary)
+                }
+                .padding(.top, 24)
+                
+                // Pack weight
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("PACK WEIGHT")
+                        .font(.caption).fontWeight(.semibold)
+                        .foregroundColor(AppColors.textSecondary)
+                    HStack {
+                        TextField("20", text: $packWeightInput)
+                            .keyboardType(.decimalPad)
+                            .focused($focusedField, equals: .pack)
+                            .font(.system(size: 48, weight: .bold))
+                            .foregroundColor(AppColors.textPrimary)
+                            .tint(AppColors.primary)
+                            .accessibilityLabel("Pack weight")
+                        Spacer()
+                        OnboardingUnitSegmentControl(
+                            selection: $userSettings.preferredWeightUnit,
+                            options: Array(UserSettings.WeightUnit.allCases),
+                            label: { $0.rawValue }
+                        )
+                    }
+                }
+                .padding()
+                .background(AppColors.overlayWhite)
+                .cornerRadius(16)
+                
+                // Body weight (needed for calorie estimates)
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Your weight")
+                            .font(.subheadline).fontWeight(.semibold)
+                            .foregroundColor(AppColors.textPrimary)
+                        Text("Used for calorie estimates")
+                            .font(.caption)
+                            .foregroundColor(AppColors.textSecondary)
+                    }
+                    Spacer()
+                    TextField("180", text: $bodyWeightInput)
+                        .keyboardType(.decimalPad)
+                        .focused($focusedField, equals: .body)
+                        .font(.title3).fontWeight(.semibold)
+                        .foregroundColor(AppColors.textPrimary)
+                        .tint(AppColors.primary)
+                        .multilineTextAlignment(.trailing)
+                        .frame(width: 80)
+                        .accessibilityLabel("Your body weight")
+                    Text(userSettings.preferredWeightUnit.rawValue)
+                        .foregroundColor(AppColors.textSecondary)
+                }
+                .padding()
+                .background(AppColors.overlayWhite)
+                .cornerRadius(16)
+                
+                VStack(spacing: 10) {
+                    FirstRuckFeatureRow(icon: "location.fill", text: "GPS distance & pace")
+                    FirstRuckFeatureRow(icon: "flame.fill", text: "Calorie estimates that include your pack weight")
+                    FirstRuckFeatureRow(icon: "applewatch", text: "Heart rate from Apple Watch, if you wear one")
+                }
+                
+                if !isFormValid {
+                    Text(validationMessage)
+                        .font(.caption)
+                        .foregroundColor(AppColors.accentWarm)
+                }
+                
+                OnboardingPrimaryButton(title: "Start my ruck", isEnabled: isFormValid) {
+                    focusedField = nil
+                    saveWeights()
+                    onStart()
+                }
+                .padding(.top, 8)
+                
+                Button {
+                    focusedField = nil
+                    if isFormValid { saveWeights() }
+                    onNotNow()
+                } label: {
+                    Text("Not now — take me to the app")
+                        .font(.subheadline)
+                        .foregroundColor(AppColors.textSecondary)
+                        .frame(maxWidth: .infinity)
+                }
+                .padding(.bottom, 12)
+            }
+            .padding()
+        }
+        .scrollDismissesKeyboard(.interactively)
+        .toolbar {
+            // The number pad has no return key; without this it covers "Start my ruck"
+            ToolbarItemGroup(placement: .keyboard) {
+                Spacer()
+                Button("Done") { focusedField = nil }
+                    .fontWeight(.semibold)
+            }
+        }
+        .onAppear {
+            packWeightInput = String(format: "%.0f", userSettings.defaultRuckWeight)
+            bodyWeightInput = String(format: "%.0f", userSettings.bodyWeight)
+        }
+        .onChange(of: userSettings.preferredWeightUnit) { _, newUnit in
+            // Convert from the unrounded values so the numbers stay meaningful in the new unit
+            let factor = newUnit == .kilograms ? 0.453592 : 1 / 0.453592
+            if let pack = exactValue(packWeightExact, typed: packWeightInput) {
+                packWeightExact = pack * factor
+                packWeightInput = Self.display(pack * factor)
+            }
+            if let body = exactValue(bodyWeightExact, typed: bodyWeightInput) {
+                bodyWeightExact = body * factor
+                bodyWeightInput = Self.display(body * factor)
+            }
+        }
+    }
+    
+    private static func display(_ value: Double) -> String {
+        String(format: "%.0f", value)
+    }
+    
+    /// The unrounded value if the field still shows it; otherwise what the user typed.
+    private func exactValue(_ exact: Double?, typed: String) -> Double? {
+        if let exact, Self.display(exact) == typed { return exact }
+        return Double(typed)
+    }
+    
+    private var isFormValid: Bool {
+        guard let pack = Double(packWeightInput), let body = Double(bodyWeightInput) else { return false }
+        return userSettings.isValidRuckWeight(pack) && userSettings.isValidBodyWeight(body)
+    }
+    
+    private var validationMessage: String {
+        let unit = userSettings.preferredWeightUnit
+        let maxPack = unit == .pounds ? "100 lb" : "45 kg"
+        let bodyRange = unit == .pounds ? "80–400 lb" : "36–180 kg"
+        return "Pack weight can be up to \(maxPack); your weight should be \(bodyRange)."
+    }
+    
+    private func saveWeights() {
+        if let pack = exactValue(packWeightExact, typed: packWeightInput) { userSettings.defaultRuckWeight = pack }
+        if let body = exactValue(bodyWeightExact, typed: bodyWeightInput) { userSettings.bodyWeight = body }
+    }
+}
+
+private struct FirstRuckFeatureRow: View {
+    let icon: String
+    let text: String
+    
+    var body: some View {
+        HStack(spacing: 12) {
+            Image(systemName: icon)
+                .foregroundColor(AppColors.primary)
+                .frame(width: 24)
+            Text(text)
+                .font(.subheadline)
+                .foregroundColor(AppColors.textPrimary)
+            Spacer()
         }
     }
 }
 
-// MARK: - Profile Setup Step
+struct OnboardingPrimaryButton: View {
+    let title: String
+    var isEnabled: Bool = true
+    let action: () -> Void
+    
+    var body: some View {
+        Button(action: action) {
+            Text(title)
+                .font(.headline)
+                .frame(maxWidth: .infinity)
+                .padding()
+                .background(isEnabled ? AppColors.primaryGradient : LinearGradient(colors: [Color.gray], startPoint: .leading, endPoint: .trailing))
+                .foregroundColor(AppColors.textPrimary)
+                .cornerRadius(14)
+        }
+        .disabled(!isEnabled)
+    }
+}
+
+// MARK: - Shared controls
 
 /// Two-option control with readable inactive labels on dark onboarding cards (replaces `SegmentedPickerStyle`).
 private struct OnboardingUnitSegmentControl<Option: Hashable>: View {
@@ -280,179 +411,7 @@ private struct OnboardingUnitSegmentControl<Option: Hashable>: View {
     }
 }
 
-struct ProfileSetupStep: View {
-    @ObservedObject var userSettings: UserSettings
-    var nextAction: () -> Void
-    
-    @State private var bodyWeightInput: String = ""
-    @State private var ruckWeightInput: String = ""
-    
-    var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 24) {
-                // Header
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("Let's set up your profile")
-                        .font(.title).bold().foregroundColor(AppColors.textPrimary)
-                    
-                    Text("We'll use this to personalize your training and calculate calories.")
-                        .font(.subheadline)
-                        .foregroundColor(AppColors.textSecondary)
-                }
-                
-                // Unit Preferences
-                VStack(alignment: .leading, spacing: 16) {
-                    Text("Preferred Units")
-                        .font(.headline)
-                        .foregroundColor(AppColors.textPrimary)
-                    
-                    // Weight Unit
-                    HStack {
-                        Text("Weight")
-                            .foregroundColor(AppColors.textSecondary)
-                        Spacer()
-                        OnboardingUnitSegmentControl(
-                            selection: $userSettings.preferredWeightUnit,
-                            options: Array(UserSettings.WeightUnit.allCases),
-                            label: { $0.rawValue }
-                        )
-                    }
-                    .padding()
-                    .background(AppColors.overlayWhite)
-                    .cornerRadius(12)
-                    
-                    // Distance Unit
-                    HStack {
-                        Text("Distance")
-                            .foregroundColor(AppColors.textSecondary)
-                        Spacer()
-                        OnboardingUnitSegmentControl(
-                            selection: $userSettings.preferredDistanceUnit,
-                            options: Array(UserSettings.DistanceUnit.allCases),
-                            label: { $0.rawValue }
-                        )
-                    }
-                    .padding()
-                    .background(AppColors.overlayWhite)
-                    .cornerRadius(12)
-                }
-                
-                // Body Weight
-                VStack(alignment: .leading, spacing: 12) {
-                    Text("Your Body Weight")
-                        .font(.headline)
-                        .foregroundColor(AppColors.textPrimary)
-                    
-                    HStack {
-                        TextField("Enter weight", text: $bodyWeightInput)
-                            .keyboardType(.decimalPad)
-                            .font(.title2)
-                            .fontWeight(.semibold)
-                            .foregroundColor(AppColors.textPrimary)
-                            .tint(AppColors.primary)
-                            .multilineTextAlignment(.center)
-                            .frame(width: 100)
-                        
-                        Text(userSettings.preferredWeightUnit.rawValue)
-                            .font(.title3)
-                            .foregroundColor(AppColors.textSecondary)
-                    }
-                    .padding()
-                    .frame(maxWidth: .infinity)
-                    .background(AppColors.overlayWhite)
-                    .cornerRadius(12)
-                    
-                    Text("Used for accurate calorie calculations")
-                        .font(.caption)
-                        .foregroundColor(AppColors.textSecondary.opacity(0.7))
-                }
-                
-                // Default Ruck Weight
-                VStack(alignment: .leading, spacing: 12) {
-                    Text("Default Ruck Weight")
-                        .font(.headline)
-                        .foregroundColor(AppColors.textPrimary)
-                    
-                    HStack {
-                        TextField("Enter weight", text: $ruckWeightInput)
-                            .keyboardType(.decimalPad)
-                            .font(.title2)
-                            .fontWeight(.semibold)
-                            .foregroundColor(AppColors.textPrimary)
-                            .tint(AppColors.primary)
-                            .multilineTextAlignment(.center)
-                            .frame(width: 100)
-                        
-                        Text(userSettings.preferredWeightUnit.rawValue)
-                            .font(.title3)
-                            .foregroundColor(AppColors.textSecondary)
-                    }
-                    .padding()
-                    .frame(maxWidth: .infinity)
-                    .background(AppColors.overlayWhite)
-                    .cornerRadius(12)
-                    
-                    Text("Starting weight for new workouts")
-                        .font(.caption)
-                        .foregroundColor(AppColors.textSecondary.opacity(0.7))
-                }
-                
-                Spacer(minLength: 20)
-                
-                // Continue button
-                Button(action: {
-                    saveSettings()
-                    nextAction()
-                }) {
-                    Text("Continue")
-                        .bold()
-                        .frame(maxWidth: .infinity)
-                        .padding()
-                        .background(isFormValid ? AppColors.primaryGradient : LinearGradient(colors: [Color.gray], startPoint: .leading, endPoint: .trailing))
-                        .foregroundColor(AppColors.textPrimary)
-                        .cornerRadius(12)
-                }
-                .disabled(!isFormValid)
-            }
-            .padding()
-        }
-        .onTapGesture {
-            UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
-        }
-        .onAppear {
-            bodyWeightInput = String(format: "%.0f", userSettings.bodyWeight)
-            ruckWeightInput = String(format: "%.0f", userSettings.defaultRuckWeight)
-        }
-        .onChange(of: userSettings.preferredWeightUnit) { _ in
-            // Convert values when unit changes
-            if let bodyWeight = Double(bodyWeightInput) {
-                let converted = userSettings.preferredWeightUnit == .kilograms ? bodyWeight * 0.453592 : bodyWeight / 0.453592
-                bodyWeightInput = String(format: "%.0f", converted)
-            }
-            if let ruckWeight = Double(ruckWeightInput) {
-                let converted = userSettings.preferredWeightUnit == .kilograms ? ruckWeight * 0.453592 : ruckWeight / 0.453592
-                ruckWeightInput = String(format: "%.0f", converted)
-            }
-        }
-    }
-    
-    private var isFormValid: Bool {
-        guard let bodyWeight = Double(bodyWeightInput),
-              let ruckWeight = Double(ruckWeightInput) else {
-            return false
-        }
-        return userSettings.isValidBodyWeight(bodyWeight) && userSettings.isValidRuckWeight(ruckWeight)
-    }
-    
-    private func saveSettings() {
-        if let bodyWeight = Double(bodyWeightInput) {
-            userSettings.bodyWeight = bodyWeight
-        }
-        if let ruckWeight = Double(ruckWeightInput) {
-            userSettings.defaultRuckWeight = ruckWeight
-        }
-    }
-}
+// MARK: - Plan Builder Steps (used by PlanBuilderView)
 
 struct GoalSelectionStep: View {
     @Binding var selectedGoal: RuckingGoal
@@ -1063,10 +1022,15 @@ struct EventStep: View {
     }
 }
 
+/// Plan reveal. Everything shown comes from the generated plan, scheduled the same way
+/// the Plan tab schedules it, so the preview matches what the user will actually get.
 struct ProgramRecommendationStep: View {
-    let goal: RuckingGoal
-    let programTitle: String
+    let plan: MarchPlanGenerator.GeneratedPlan?
+    let preferredDays: [Int]
+    @ObservedObject var userSettings: UserSettings
     var nextAction: () -> Void
+    
+    private var programTitle: String { plan?.program.title ?? MarchPlanGenerator.programTitle }
     
     @State private var showContent = false // For animation
     
@@ -1105,7 +1069,7 @@ struct ProgramRecommendationStep: View {
                                     .font(.title2)
                                     .fontWeight(.bold)
                                     .foregroundColor(AppColors.textPrimary)
-                                Text("weeks")
+                                Text(programDuration == "1" ? "week" : "weeks")
                                     .font(.caption)
                                     .foregroundColor(AppColors.textSecondary)
                             }
@@ -1140,24 +1104,14 @@ struct ProgramRecommendationStep: View {
                             .font(.headline)
                             .foregroundColor(AppColors.textPrimary)
                         
-                        // Sample workouts based on goal
+                        // The real first week, on the user's chosen days
                         VStack(spacing: 12) {
-                            WorkoutPreviewRow(
-                                day: "Monday",
-                                workout: getWeek1Workout(day: 1)
-                            )
-                            WorkoutPreviewRow(
-                                day: "Wednesday",
-                                workout: getWeek1Workout(day: 2)
-                            )
-                            WorkoutPreviewRow(
-                                day: "Friday",
-                                workout: getWeek1Workout(day: 3)
-                            )
-                            WorkoutPreviewRow(
-                                day: "Saturday",
-                                workout: getWeek1Workout(day: 4)
-                            )
+                            ForEach(firstWeek) { workout in
+                                WorkoutPreviewRow(
+                                    day: Self.weekdayFormatter.string(from: workout.date),
+                                    workout: previewText(for: workout)
+                                )
+                            }
                         }
                     }
                     .padding()
@@ -1173,7 +1127,7 @@ struct ProgramRecommendationStep: View {
                         HStack {
                             Image(systemName: "checkmark.circle.fill")
                                 .foregroundColor(AppColors.accentGreen)
-                            Text("Adapts to YOUR schedule")
+                            Text("Scheduled on YOUR training days")
                                 .font(.subheadline)
                                 .foregroundColor(AppColors.textSecondary)
                             Spacer()
@@ -1182,7 +1136,7 @@ struct ProgramRecommendationStep: View {
                         HStack {
                             Image(systemName: "checkmark.circle.fill")
                                 .foregroundColor(AppColors.accentGreen)
-                            Text("Matches YOUR terrain")
+                            Text("Pack weight builds week by week")
                                 .font(.subheadline)
                                 .foregroundColor(AppColors.textSecondary)
                             Spacer()
@@ -1191,7 +1145,7 @@ struct ProgramRecommendationStep: View {
                         HStack {
                             Image(systemName: "checkmark.circle.fill")
                                 .foregroundColor(AppColors.accentGreen)
-                            Text("Scales to YOUR goals")
+                            Text("Paced from YOUR current fitness")
                                 .font(.subheadline)
                                 .foregroundColor(AppColors.textSecondary)
                             Spacer()
@@ -1230,318 +1184,53 @@ struct ProgramRecommendationStep: View {
         }
     }
     
-    // Helper computed properties
+    // MARK: - Derived from the generated plan
+    
+    private static let weekdayFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "EEEE"
+        return formatter
+    }()
+    
+    /// Same scheduling the Plan tab uses, starting today.
+    private var schedule: [ScheduledWorkout] {
+        guard let plan else { return [] }
+        return ProgramScheduler.generateSchedule(for: plan.weeks, startDate: Date(), preferredDays: preferredDays)
+    }
+    
+    private var firstWeek: [ScheduledWorkout] {
+        schedule.filter { $0.weekNumber == 1 }
+    }
+    
+    /// Calendar weeks the plan spans on the chosen days (fewer days → more weeks).
     private var programDuration: String {
-        if goal == .military || goal == .hiking {
-            return "12"
-        } else if goal == .goruckTough {
-            return "8"
-        } else {
-            return "6"
-        }
+        "\(schedule.last?.weekNumber ?? plan?.program.durationWeeks ?? 0)"
     }
     
     private var programFrequency: String {
-        if goal == .military {
-            return "5"
-        } else {
-            return "4"
-        }
+        "\(preferredDays.count)"
     }
     
-    // Generate sample workouts based on goal
-    private func getWeek1Workout(day: Int) -> String {
-        switch goal {
-        case .goruckBasic, .goruckTough:
-            switch day {
-            case 1: return "3 miles @ 20 lbs • Zone 2"
-            case 2: return "2 miles @ 30 lbs • Power"
-            case 3: return "4 miles @ 20 lbs • Endurance"
-            case 4: return "Stairs + 20 lbs • 30 min"
-            default: return "Rest"
-            }
-        case .military:
-            switch day {
-            case 1: return "4 miles @ 30 lbs • Zone 2"
-            case 2: return "3 miles @ 40 lbs • Power"
-            case 3: return "6 miles @ 30 lbs • Long Ruck"
-            case 4: return "Hills + 30 lbs • 45 min"
-            default: return "Rest"
-            }
-        case .hiking, .longevity, .weightLoss:
-            switch day {
-            case 1: return "2 miles @ 20 lbs • Easy"
-            case 2: return "3 miles @ 20 lbs • Steady"
-            case 3: return "4 miles @ 20 lbs • Build"
-            case 4: return "Varied terrain • 30 min"
-            default: return "Rest"
-            }
+    private func previewText(for workout: ScheduledWorkout) -> String {
+        var parts: [String] = [workout.workoutType.capitalized]
+        
+        if let miles = plan?.weeks
+            .flatMap(\.workouts)
+            .first(where: { $0.id.uuidString == workout.workoutID })?
+            .distanceMiles {
+            let unit = userSettings.preferredDistanceUnit
+            let value = unit == .miles ? miles : miles / unit.conversionToMiles
+            // Up to 2 decimals, like the Plan tab ("3.25", "2.0")
+            let formatted = value.formatted(.number.precision(.fractionLength(1...2)))
+            parts.append("\(formatted) \(unit.rawValue)")
         }
-    }
-}
-
-// MARK: - Pro Upsell Step (The Gate)
-
-struct ProUpsellStep: View {
-    let programTitle: String
-    var onSubscribe: () -> Void
-    var onMaybeLater: () -> Void
-    
-    @StateObject private var storeManager = StoreKitManager.shared
-    @StateObject private var premiumManager = PremiumManager.shared
-    @State private var selectedProduct: Product?
-    
-    var body: some View {
-        ScrollView {
-            VStack(spacing: 24) {
-                // Header
-                VStack(spacing: 12) {
-                    Image(systemName: "crown.fill")
-                        .font(.system(size: 48))
-                        .foregroundColor(AppColors.primary)
-                    
-                    Text("Unlock Your Plan")
-                        .font(.title)
-                        .fontWeight(.bold)
-                        .foregroundColor(AppColors.textPrimary)
-                    
-                    Text("Your \(programTitle) is ready.\nSubscribe to start training.")
-                        .font(.subheadline)
-                        .foregroundColor(AppColors.textSecondary)
-                        .multilineTextAlignment(.center)
-                }
-                .padding(.top, 20)
-                
-                // What's included
-                VStack(alignment: .leading, spacing: 12) {
-                    Text("MARCH Pro includes:")
-                        .font(.caption)
-                        .fontWeight(.semibold)
-                        .foregroundColor(AppColors.textSecondary)
-                    
-                    ProFeatureRow(icon: "sparkles", text: "Your personalized training plan")
-                    ProFeatureRow(icon: "chart.xyaxis.line", text: "Progress tracking & analytics")
-                    ProFeatureRow(icon: "figure.hiking", text: "10+ structured programs")
-                }
-                .padding()
-                .background(AppColors.overlayWhiteLight)
-                .cornerRadius(16)
-                
-                // Subscription options
-                if storeManager.isLoading {
-                    ProgressView("Loading...")
-                        .frame(height: 120)
-                } else if !storeManager.availableSubscriptions.isEmpty {
-                    VStack(spacing: 12) {
-                        ForEach(storeManager.availableSubscriptions, id: \.id) { product in
-                            SubscriptionOptionRow(
-                                product: product,
-                                isSelected: selectedProduct?.id == product.id,
-                                discount: product.isYearlySubscription ? storeManager.yearlyDiscount() : nil
-                            ) {
-                                selectedProduct = product
-                            }
-                        }
-                    }
-                } else {
-                    // Fallback if products not loaded
-                    VStack(spacing: 8) {
-                        Text("$4.99/month or $39.99/year")
-                            .font(.headline)
-                            .foregroundColor(AppColors.textPrimary)
-                        Text("\(AppStoreConfiguration.introductoryTrialDays)-day free trial included")
-                            .font(.caption)
-                            .foregroundColor(AppColors.primary)
-                    }
-                    .padding()
-                    .frame(maxWidth: .infinity)
-                    .background(AppColors.overlayWhiteLight)
-                    .cornerRadius(12)
-                }
-                
-                // Subscribe button
-                Button {
-                    Task {
-                        if let product = selectedProduct {
-                            do {
-                                let userToken = CommunityService.shared.currentProfile?.id
-                                let transaction = try await storeManager.purchase(product, appAccountToken: userToken)
-                                if let transaction = transaction {
-                                    PremiumManager.shared.handleSuccessfulPurchase(transaction: transaction)
-                                    onSubscribe()
-                                }
-                            } catch {
-                                // Error handled by StoreKitManager
-                            }
-                        } else {
-                            await storeManager.loadProducts()
-                            selectedProduct = storeManager.recommendedSubscription
-                        }
-                    }
-                } label: {
-                    HStack {
-                        if storeManager.isLoading {
-                            ProgressView()
-                                .progressViewStyle(CircularProgressViewStyle(tint: .white))
-                                .scaleEffect(0.8)
-                        }
-                        Text("Try It Free for \(AppStoreConfiguration.introductoryTrialDays) Days")
-                            .font(.headline)
-                            .fontWeight(.semibold)
-                    }
-                    .frame(maxWidth: .infinity)
-                    .padding()
-                    .background(AppColors.primaryGradient)
-                    .foregroundColor(AppColors.textPrimary)
-                    .cornerRadius(12)
-                }
-                .disabled(storeManager.isLoading)
-                
-                // Trial info
-                if let product = selectedProduct {
-                    Text("Free for \(AppStoreConfiguration.introductoryTrialDays) days, then \(product.localizedPrice) \(product.subscriptionPeriodDescription.lowercased()). Cancel anytime.")
-                        .font(.caption)
-                        .foregroundColor(AppColors.textSecondary)
-                        .multilineTextAlignment(.center)
-                }
-                
-                // Maybe Later
-                Button {
-                    onMaybeLater()
-                } label: {
-                    Text("Maybe Later")
-                        .font(.subheadline)
-                        .foregroundColor(AppColors.textSecondary)
-                }
-                .padding(.top, 4)
-                
-                // Restore purchases
-                Button {
-                    Task {
-                        if await PremiumManager.shared.restorePurchases() {
-                            onSubscribe()
-                        }
-                    }
-                } label: {
-                    Text("Restore Purchases")
-                        .font(.caption)
-                        .foregroundColor(AppColors.primary.opacity(0.7))
-                }
-                
-                // Legal
-                Text("By subscribing, you agree to our Terms of Service and Privacy Policy.")
-                    .font(.caption2)
-                    .foregroundColor(AppColors.textSecondary.opacity(0.7))
-                    .multilineTextAlignment(.center)
-                    .padding(.horizontal)
-            }
-            .padding()
+        
+        // Generator weights are in the user's weight unit (it reads defaultRuckWeight)
+        if let weight = plan?.weeks.first(where: { $0.weekNumber == 1 })?.baseWeightLbs {
+            parts.append(String(format: "%.0f %@", weight, userSettings.preferredWeightUnit.rawValue))
         }
-        .task {
-            if storeManager.availableSubscriptions.isEmpty {
-                await storeManager.loadProducts()
-            }
-            selectedProduct = storeManager.recommendedSubscription
-        }
-        .alert("Purchase Error", isPresented: $storeManager.showingPurchaseError) {
-            Button("OK") { }
-        } message: {
-            Text(storeManager.purchaseError?.localizedDescription ?? "Unknown error")
-        }
-    }
-}
-
-private struct ProFeatureRow: View {
-    let icon: String
-    let text: String
-    
-    var body: some View {
-        HStack(spacing: 12) {
-            Image(systemName: icon)
-                .foregroundColor(AppColors.primary)
-                .frame(width: 24)
-            Text(text)
-                .font(.subheadline)
-                .foregroundColor(AppColors.textPrimary)
-            Spacer()
-        }
-    }
-}
-
-private struct SubscriptionOptionRow: View {
-    let product: Product
-    let isSelected: Bool
-    let discount: String?
-    let onTap: () -> Void
-    
-    var body: some View {
-        Button(action: onTap) {
-            HStack {
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack {
-                        Text(product.subscriptionPeriodDescription)
-                            .font(.headline)
-                            .foregroundColor(AppColors.textPrimary)
-                        
-                        if let discount = discount {
-                            Text("Save \(discount)")
-                                .font(.caption2)
-                                .fontWeight(.semibold)
-                                .foregroundColor(AppColors.primary)
-                                .padding(.horizontal, 6)
-                                .padding(.vertical, 2)
-                                .background(AppColors.primary.opacity(0.15))
-                                .cornerRadius(4)
-                        }
-                        
-                        if product.isYearlySubscription {
-                            Text("Best Value")
-                                .font(.caption2)
-                                .fontWeight(.medium)
-                                .foregroundColor(.white)
-                                .padding(.horizontal, 6)
-                                .padding(.vertical, 2)
-                                .background(Color.blue)
-                                .cornerRadius(4)
-                        }
-                    }
-                    
-                    if product.isYearlySubscription {
-                        if let monthlyPrice = calculateMonthlyPrice() {
-                            Text("\(monthlyPrice)/month")
-                                .font(.caption)
-                                .foregroundColor(AppColors.textSecondary)
-                        }
-                    }
-                }
-                
-                Spacer()
-                
-                Text(product.localizedPrice)
-                    .font(.title3)
-                    .fontWeight(.bold)
-                    .foregroundColor(AppColors.textPrimary)
-                
-                Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
-                    .foregroundColor(isSelected ? AppColors.primary : AppColors.textSecondary)
-                    .font(.title2)
-            }
-            .padding()
-            .background(
-                RoundedRectangle(cornerRadius: 12)
-                    .fill(AppColors.overlayWhiteLight)
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 12)
-                            .stroke(isSelected ? AppColors.primary : Color.clear, lineWidth: 2)
-                    )
-            )
-        }
-        .buttonStyle(.plain)
-    }
-    
-    private func calculateMonthlyPrice() -> String? {
-        let monthlyPrice = product.price / 12
-        return product.priceFormatStyle.format(monthlyPrice)
+        
+        return parts.joined(separator: " • ")
     }
 }
 
@@ -1576,54 +1265,3 @@ struct WorkoutPreviewRow: View {
     }
 }
 
-// PermissionsStep can remain similar to previous iteration or just generic permissions
-struct PermissionsStep: View {
-    @ObservedObject var healthManager: HealthManager
-    @ObservedObject var workoutManager: WorkoutManager
-    var onComplete: () -> Void
-    
-    var body: some View {
-        VStack(spacing: 20) {
-            Text("Final Setup")
-                .font(.title).bold().foregroundColor(AppColors.textPrimary)
-            Text("To be your coach, we need to see your data.")
-                .foregroundColor(AppColors.textSecondary)
-                .multilineTextAlignment(.center)
-            
-            // Simplified for brevity
-            Button(action: { healthManager.requestAuthorization() }) {
-                Text("Connect HealthKit")
-                    .bold()
-                    .frame(maxWidth: .infinity)
-                    .padding()
-                    .background(healthManager.isAuthorized ? AppColors.accentGreen : AppColors.textPrimary.opacity(0.1))
-                    .foregroundColor(AppColors.textPrimary)
-                    .cornerRadius(12)
-            }
-            
-            Button(action: { workoutManager.requestLocationPermission() }) {
-                Text("Enable GPS")
-                    .bold()
-                    .frame(maxWidth: .infinity)
-                    .padding()
-                    .background(AppColors.primaryGradient)
-                    .foregroundColor(AppColors.textPrimary)
-                    .cornerRadius(12)
-            }
-            
-            Spacer()
-            
-            Button(action: onComplete) {
-                Text("Let's Ruck")
-                    .bold()
-                    .frame(maxWidth: .infinity)
-                    .padding()
-                    .background(AppColors.primaryGradient)
-                    .foregroundColor(AppColors.textPrimary)
-                    .cornerRadius(12)
-            }
-            .padding()
-        }
-        .padding()
-    }
-}

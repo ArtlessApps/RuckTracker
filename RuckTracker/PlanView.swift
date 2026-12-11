@@ -13,6 +13,7 @@ struct PlanView: View {
     @State private var loadError: String?
     @State private var showingActiveWorkout = false
     @State private var showingPaywall = false
+    @State private var showingPlanBuilder = false
     
     var body: some View {
         NavigationView {
@@ -26,8 +27,7 @@ struct PlanView: View {
             .toolbar {
                 ToolbarItem(placement: .navigationBarTrailing) {
                     Button("Switch Goal") {
-                        // Kicks the user back into the personalized onboarding flow (ContentView observes this).
-                        userSettings.hasCompletedOnboarding = false
+                        showingPlanBuilder = true
                     }
                     .foregroundColor(AppColors.primary)
                 }
@@ -39,6 +39,9 @@ struct PlanView: View {
         .sheet(isPresented: $showingActiveWorkout) {
             ActiveWorkoutFullScreenView()
                 .environmentObject(workoutManager)
+        }
+        .fullScreenCover(isPresented: $showingPlanBuilder) {
+            PlanBuilderView()
         }
         .sheet(isPresented: $showingPaywall) {
             SubscriptionPaywallView(
@@ -79,7 +82,7 @@ struct PlanView: View {
                 .padding(.horizontal, 28)
             
             Button {
-                userSettings.hasCompletedOnboarding = false
+                showingPlanBuilder = true
             } label: {
                 Text("Build My Plan")
                     .font(.headline)

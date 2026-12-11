@@ -19,7 +19,8 @@ struct SubscriptionPaywallView: View {
         case settings             // From settings menu
         case featureUpsell        // Generic feature upsell
         case profileUpgrade       // From profile screen
-        case workoutStart         // Starting a ruck without active subscription
+        case workoutStart         // Starting a ruck without active subscription (free first ruck used)
+        case firstRuckComplete    // Right after the free first ruck's summary
     }
     
     var body: some View {
@@ -119,7 +120,9 @@ struct SubscriptionPaywallView: View {
         case .settings, .featureUpsell, .profileUpgrade:
             return "Upgrade to MARCH Pro"
         case .workoutStart:
-            return "Start Your First Ruck"
+            return "Keep Rucking with Pro"
+        case .firstRuckComplete:
+            return "Give your next ruck a plan."
         }
     }
     
@@ -130,7 +133,7 @@ struct SubscriptionPaywallView: View {
         case .onboarding:
             return "Get personalized training plans and analytics for serious ruckers"
         case .programAccess:
-            return "Access all 10+ military-backed training programs and weekly challenges"
+            return "Access all 8 training programs and weekly challenges"
         case .settings:
             return "Unlock all Pro features and personalized training"
         case .featureUpsell:
@@ -138,7 +141,10 @@ struct SubscriptionPaywallView: View {
         case .profileUpgrade:
             return "Take your rucking to the next level with Pro features"
         case .workoutStart:
-            return "RuckWell charges $4.99/month for solo tracking. MARCH includes GPS tracking, clubs, leaderboards, and community — same price."
+            return "Your free ruck is done. Track every ruck with GPS, pack weight and load-adjusted calorie estimates."
+        case .firstRuckComplete:
+            return ActivationCoordinator.shared.goal?.nextStepPitch
+                ?? "Keep tracking every ruck and follow a plan built around your goal."
         }
     }
     
@@ -152,27 +158,27 @@ struct SubscriptionPaywallView: View {
             
             VStack(spacing: 12) {
                 FeatureRow(
-                    icon: "sparkles",
-                    title: "Dynamic Plan Generator",
-                    description: "AI-generated training tailored to your goals and schedule"
+                    icon: "location.fill",
+                    title: "Unlimited Ruck Tracking",
+                    description: "GPS distance, pace, elevation and load-adjusted calorie estimates"
+                )
+                
+                FeatureRow(
+                    icon: "calendar",
+                    title: "Personalized Training Plan",
+                    description: "Built around your goal, schedule and current fitness"
                 )
                 
                 FeatureRow(
                     icon: "figure.hiking",
-                    title: "10+ Structured Programs",
-                    description: "GORUCK Prep, Selection Prep, military-researched plans"
+                    title: "8 Structured Programs",
+                    description: "Including GORUCK Selection, Army ACFT and Marathon Ruck prep"
                 )
                 
                 FeatureRow(
                     icon: "chart.xyaxis.line",
-                    title: "Heavy Hauler Analytics",
-                    description: "Tonnage trends, vertical gain analysis, progress over time"
-                )
-                
-                FeatureRow(
-                    icon: "globe",
-                    title: "Global Leaderboards",
-                    description: "Rank against ruckers worldwide, not just your club"
+                    title: "Challenges & Analytics",
+                    description: "Weekly challenges, tonnage trends and progress over time"
                 )
                 
             }

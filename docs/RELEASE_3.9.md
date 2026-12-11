@@ -87,3 +87,33 @@ Send once 3.9.1 is submitted for review. It covers the workaround and the fix. U
 > Sorry again for the hassle, and thanks for sticking with MARCH.
 >
 > Nick
+
+---
+
+# 3.9.2 (1) — Listing Refresh + Free First Ruck
+
+New users get one free ruck before the paywall. Onboarding is two screens (goal → pack weight → "Start my ruck"). Plan questions moved to the Plan tab. The App Store listing is repositioned around solo ruck tracking.
+
+App Store Connect: version 3.9.2 is created with the new name ("MARCH: Rucking Tracker"), subtitle, keywords and description saved. It is not submitted.
+
+## Before submitting
+
+- [ ] New screenshots uploaded (tracking → Apple Watch → training plan first).
+- [ ] Fresh install on a real device: onboarding → "Start my ruck" → Health sheet, then location prompt → real walk records distance.
+- [ ] Ruck over 2 minutes → summary → "Give your next ruck a plan." offer. Second ruck shows "Keep Rucking with Pro".
+- [ ] Ruck under 2 minutes doesn't use the free ruck.
+- [ ] Update from the 3.9.1 App Store build with rucks saved: no free ruck, no onboarding.
+- [ ] StoreKit config: start a trial from the post-ruck offer; tracking unlocks.
+- [ ] Number pad on screen two closes with "Done".
+- [ ] Archive and upload 3.9.2 (1), attach the build, paste the release notes below.
+
+## App Store release notes
+
+```
+New to MARCH? Your first ruck is free.
+
+• Get started faster: pick your goal, set your pack weight and step off
+• Build your training plan anytime from the Plan tab. The preview now shows your real schedule.
+• Health and location access is requested when you start your first ruck, not when you open the app
+• Clearer subscription details and bug fixes
+```

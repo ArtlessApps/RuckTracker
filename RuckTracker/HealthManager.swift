@@ -28,7 +28,52 @@ class HealthManager: ObservableObject {
         checkAuthorizationStatus()
     }
     
-    func requestAuthorization() {
+    /// The permissions MARCH asks for (same set on iPhone and Watch).
+    private var authorizationTypes: (share: Set<HKSampleType>, read: Set<HKObjectType>)? {
+        guard let heartRateType = HKQuantityType.quantityType(forIdentifier: .heartRate),
+              let caloriesType = HKQuantityType.quantityType(forIdentifier: .activeEnergyBurned),
+              let distanceType = HKQuantityType.quantityType(forIdentifier: .distanceWalkingRunning) else {
+            return nil
+        }
+        return (
+            share: [HKWorkoutType.workoutType(), caloriesType, distanceType],
+            read: [heartRateType, caloriesType, distanceType, HKWorkoutType.workoutType()]
+        )
+    }
+    
+    /// Whether the Health permission sheet would still be shown (user hasn't answered yet).
+    private func needsAuthorizationPrompt(_ handler: @escaping (Bool) -> Void) {
+        guard HKHealthStore.isHealthDataAvailable(), let types = authorizationTypes else {
+            handler(false)
+            return
+        }
+        healthStore.getRequestStatusForAuthorization(toShare: types.share, read: types.read) { status, _ in
+            DispatchQueue.main.async { handler(status == .shouldRequest) }
+        }
+    }
+    
+    /// App launch: refresh status for users who already answered the Health prompt,
+    /// without ever showing it. New users are asked when they start their first ruck.
+    func refreshAuthorizationIfPreviouslyAsked() {
+        needsAuthorizationPrompt { [weak self] needsPrompt in
+            guard let self, !needsPrompt, HKHealthStore.isHealthDataAvailable() else { return }
+            self.requestAuthorization()  // already answered, so no sheet appears
+        }
+    }
+    
+    /// Ruck start: show the Health sheet if the user hasn't answered yet, then continue.
+    /// `completion` runs on the main queue once the sheet is answered (or right away).
+    func requestAuthorizationIfNeeded(completion: @escaping () -> Void) {
+        needsAuthorizationPrompt { [weak self] needsPrompt in
+            guard let self, needsPrompt else {
+                completion()
+                return
+            }
+            self.requestAuthorization(completion: completion)
+        }
+    }
+    
+    func requestAuthorization(completion: (() -> Void)? = nil) {
         print("🏥 \(platformName): Requesting HealthKit authorization")
         
         // Clear any previous errors
@@ -37,6 +82,7 @@ class HealthManager: ObservableObject {
         guard HKHealthStore.isHealthDataAvailable() else {
             let error = HealthKitError.healthDataNotAvailable
             errorManager.handleError(error, context: "Authorization Request")
+            completion?()
             return
         }
         
@@ -49,6 +95,7 @@ class HealthManager: ObservableObject {
             let error = HealthKitError.quantityTypeUnavailable(identifier: "health data types")
             errorManager.handleError(error, context: "Authorization Request")
             authorizationInProgress = false
+            completion?()
             return
         }
         
@@ -81,6 +128,7 @@ class HealthManager: ObservableObject {
                     self.authorizationInProgress = false
                     // Don't treat timeout as error in simulator - just check current status
                     self.checkAuthorizationStatus()
+                    completion?()
                 }
             }
         }
@@ -109,6 +157,7 @@ class HealthManager: ObservableObject {
                     Task { @MainActor in HealthImportService.shared.refresh() }
                     #endif
                 }
+                completion?()
             }
         }
     }

@@ -52,9 +52,13 @@ struct RuckTrackerApp: App {
                 .onAppear {
                     // Set up WatchConnectivity manager
                     watchConnectivityManager.setWorkoutDataManager(workoutDataManager)
+
+                    // Snapshot whether this install already has rucks (decides the free first ruck)
+                    _ = ActivationCoordinator.shared
                     
-                    // Request HealthKit authorization
-                    healthManager.requestAuthorization()
+                    // Refresh HealthKit status for users who already answered the prompt.
+                    // New users see the Health sheet when they start their first ruck.
+                    healthManager.refreshAuthorizationIfPreviouslyAsked()
                     
                     // Initialize StoreKit and Premium Manager
                     Task {

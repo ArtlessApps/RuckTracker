@@ -27,7 +27,7 @@ final class ReviewManager: ObservableObject {
 
     // Thresholds: ask after completing these ruck counts.
     // Apple silently caps actual prompts at 3 per 365-day rolling window.
-    private let reviewThresholds: Set<Int> = [1, 5, 20]
+    private let reviewThresholds: Set<Int> = [2, 5, 20]  // #1 is the free ruck, which ends with the Pro offer instead
     private let negativeCooldownDays = 90
 
     private init() {}
